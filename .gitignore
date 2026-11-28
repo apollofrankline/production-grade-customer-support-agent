@@ -1,0 +1,52 @@
+# AWS credentials and local configuration
+.aws/
+.aws-sam/
+.config/
+.dbclient/
+
+# Lab and environment directories
+.voc/
+.cache/
+.claude/
+.local/
+.venv/
+venv/
+
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials
+credentials.*
+
+# Python generated files
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Build and tool output
+build/
+dist/
+.coverage
+htmlcov/
+.DS_Store
+
+# Logs
+*.log
+
+# Lab shell configuration
+.bash_history
+.bashrc
+.gitconfig
+.lesshst
+
+# Udacity course repository metadata, not part of this project
+Exercises/
