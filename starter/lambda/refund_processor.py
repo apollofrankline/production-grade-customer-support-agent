@@ -1,107 +1,168 @@
 """
-Refund Processor Lambda
-========================
-Handles refund-related operations for the customer support agent.
-Invoked directly by the AgentCore Gateway (not through API Gateway).
+Refund Processor Lambda — Safe Simulation Mode
 
-How tool routing works:
-  AgentCore Gateway passes the tool name in the Lambda client context under
-  the key "bedrockAgentCoreToolName".  The value has the format:
-    "TargetName___toolName"
-  This handler strips the prefix and branches on the bare tool name.
+This implementation deliberately does not execute financial transactions,
+persist refund records, or generate real shipping labels.
 
-Tools handled:
-  initiate_refund     — create and approve a new refund
-  check_refund_status — look up the status of an existing refund
-  get_return_label    — generate a prepaid return shipping label
-
-Tool schema is declared in lambda_schema (JSON file in the same directory).
-That schema tells the Gateway which arguments to pass for each tool.
+It preserves the existing AgentCore Gateway tool contract while making
+simulation behavior explicit to the agent and customer.
 """
+
 import json
-import random
-import string
-from datetime import datetime
+import math
+import secrets
+from datetime import datetime, timezone
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+def _response(status_code: int, body: dict) -> dict:
+    """Return a JSON-compatible Gateway Lambda response."""
+    return {
+        "statusCode": status_code,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps(body),
+    }
 
-def _new_refund_id() -> str:
+
+def _resolve_tool_name(context) -> str:
+    """Resolve the Gateway-provided tool name safely."""
+    client_context = getattr(context, "client_context", None)
+    custom = getattr(client_context, "custom", None) or {}
+
+    raw_tool = custom.get("bedrockAgentCoreToolName", "")
+
+    if not isinstance(raw_tool, str):
+        return ""
+
+    return raw_tool.split("___", 1)[-1]
+
+
+DEMO_ORDER_IDS = frozenset({"ORD-001", "ORD-002"})
+
+
+def _valid_order_id(value) -> bool:
+    """Allow only orders belonging to the single demo customer."""
+    return isinstance(value, str) and value.upper() in DEMO_ORDER_IDS
+
+
+def _handle_initiate_refund(event: dict) -> dict:
     """
-    Generate a unique refund ID of the form REF-XXXXXXXX.
+    Return a simulation result only.
 
-    Uses random ASCII uppercase letters and digits.  In a real system this
-    would be a database-generated ID (e.g. a UUID or auto-increment key).
+    No financial transaction is initiated or approved.
     """
-    return "REF-" + "".join(
-        random.choices(string.ascii_uppercase + string.digits, k=8)
-    )
+    order_id = event.get("order_id")
+    reason = event.get("reason")
+    amount = event.get("amount")
+
+    if not _valid_order_id(order_id):
+        return _response(400, {
+            "error": "The order is invalid or unavailable in this demonstration.",
+            "simulation": True,
+        })
+
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        return _response(400, {
+            "error": "A valid refund reason is required.",
+            "simulation": True,
+        })
+
+    if amount is not None:
+        if (
+            isinstance(amount, bool)
+            or not isinstance(amount, (int, float))
+            or not math.isfinite(amount)
+            or amount <= 0
+            or amount > 1_000_000
+        ):
+            return _response(400, {
+                "error": "Amount must be a positive finite number no greater than 1000000.",
+                "simulation": True,
+            })
+
+    simulation_id = "SIM-REF-" + secrets.token_hex(4).upper()
+
+    return _response(200, {
+        "simulation": True,
+        "refund_id": simulation_id,
+        "order_id": order_id,
+        "status": "SIMULATED_NOT_PROCESSED",
+        "amount": amount,
+        "reason": reason.strip(),
+        "message": (
+            "This is a demonstration only. No refund was submitted, "
+            "approved, or processed. No money will be transferred."
+        ),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
 
 
-# ── Handler ───────────────────────────────────────────────────────────────────
+def _handle_check_refund_status(event: dict) -> dict:
+    """Do not fabricate status when no persistent refund ledger exists."""
+    refund_id = event.get("refund_id")
+
+    if (
+        not isinstance(refund_id, str)
+        or not refund_id.strip()
+        or len(refund_id) > 64
+    ):
+        return _response(400, {
+            "error": "A valid refund_id is required.",
+            "simulation": True,
+        })
+
+    return _response(200, {
+        "simulation": True,
+        "refund_id": refund_id,
+        "status": "NOT_TRACKED",
+        "message": (
+            "This demonstration has no persistent refund ledger. "
+            "The actual refund status cannot be verified."
+        ),
+    })
+
+
+def _handle_get_return_label(event: dict) -> dict:
+    """Never fabricate a carrier URL or claim a real label was generated."""
+    order_id = event.get("order_id")
+
+    if not _valid_order_id(order_id):
+        return _response(400, {
+            "error": "The order is invalid or unavailable in this demonstration.",
+            "simulation": True,
+        })
+
+    return _response(200, {
+        "simulation": True,
+        "order_id": order_id,
+        "status": "NOT_GENERATED",
+        "label_url": None,
+        "carrier": None,
+        "message": (
+            "No shipping provider is connected. "
+            "A real return shipping label has not been generated."
+        ),
+    })
+
 
 def lambda_handler(event, context):
-    """
-    Main Lambda entry point.
+    """AgentCore Gateway Lambda entry point."""
+    if not isinstance(event, dict):
+        return _response(400, {"error": "Invalid request payload."})
 
-    Args:
-        event   — dict of tool arguments passed by the Gateway
-        context — Lambda context object; client_context carries the tool name
-    """
-    # ── Resolve tool name ─────────────────────────────────────────────────────
-    raw_tool = ""
-    if context.client_context and context.client_context.custom:
-        # The Gateway sets bedrockAgentCoreToolName to "TargetName___toolName".
-        raw_tool = context.client_context.custom.get("bedrockAgentCoreToolName", "")
+    tool = _resolve_tool_name(context)
 
-    # Strip the target-name prefix to get just the bare tool name.
-    # If the separator is absent, use the raw value as-is.
-    tool = raw_tool.split("___", 1)[-1] if "___" in raw_tool else raw_tool
+    # Log only the tool name; do not log customer arguments or event contents.
+    print(json.dumps({"event": "gateway_tool_invoked", "tool": tool}))
 
-    print(f"Tool called: {tool} | Event: {json.dumps(event)}")
-
-    # ── initiate_refund ───────────────────────────────────────────────────────
     if tool == "initiate_refund":
-        return {
-            "statusCode": 200,
-            "body": json.dumps({
-                "refund_id":  _new_refund_id(),
-                "order_id":   event.get("order_id"),
-                "status":     "APPROVED",
-                "amount":     event.get("amount", 0),   # default to 0 if not supplied
-                "message":    "Refund approved. Credit appears in 3-5 business days.",
-                "created_at": datetime.utcnow().isoformat(),
-            }),
-        }
+        return _handle_initiate_refund(event)
 
-    # ── check_refund_status ───────────────────────────────────────────────────
     if tool == "check_refund_status":
-        # In a real system, this would look up the refund in a database.
-        return {
-            "statusCode": 200,
-            "body": json.dumps({
-                "refund_id": event.get("refund_id"),
-                "status":    "PROCESSING",
-                "eta":       "2-3 business days",
-            }),
-        }
+        return _handle_check_refund_status(event)
 
-    # ── get_return_label ──────────────────────────────────────────────────────
     if tool == "get_return_label":
-        order_id = event.get("order_id", "")
-        return {
-            "statusCode": 200,
-            "body": json.dumps({
-                "order_id":    order_id,
-                # Simulated pre-signed return label URL.
-                "label_url":   f"https://returns.amazon.com/label/{order_id}",
-                "carrier":     "UPS",
-                "valid_until": "2025-12-31",
-            }),
-        }
+        return _handle_get_return_label(event)
 
-    # ── Unknown tool ──────────────────────────────────────────────────────────
-    return {
-        "statusCode": 400,
-        "body": json.dumps({"error": f"Unknown tool: {tool}"}),
-    }
+    return _response(400, {
+        "error": "Unknown or missing Gateway tool name."
+    })

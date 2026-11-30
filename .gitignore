@@ -50,3 +50,19 @@ htmlcov/
 
 # Udacity course repository metadata, not part of this project
 Exercises/
+
+.agentcore/
+
+# Local recovery snapshots
+starter/backups/
+
+# Amazon Bedrock AgentCore generated deployment artifacts
+.bedrock_agentcore/
+
+# Python bytecode and interpreter caches
+__pycache__/
+*.py[cod]
+
+# Local npm cache
+.npm/
+starter/.bedrock_agentcore.yaml

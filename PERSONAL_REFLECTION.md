@@ -1,0 +1,11 @@
+# Personal Reflection
+
+Working on this Customer Support AI Agent has been a valuable learning experience that strengthened my understanding of building and deploying AI agents on AWS. I moved beyond simply experimenting with AI models and gained practical experience integrating Amazon Bedrock AgentCore, an MCP Gateway, AWS Lambda functions, and AgentCore Memory into a working customer support solution.
+
+One of the most important lessons was understanding that building an AI agent involves much more than connecting a language model to tools. The agent must retrieve the correct information, respect customer data boundaries, handle errors gracefully, and communicate clearly without making claims that its tools cannot support. I focused on making the agent's responses grounded and reliable, particularly when handling customer orders and refund-related requests.
+
+I also learned the importance of testing and observability. Testing individual components and running the automated test suite helped me identify issues and improve confidence in the implementation. Reviewing CloudWatch logs and testing the deployed runtime showed me how important it is to validate an agent in its actual cloud environment rather than relying only on local tests.
+
+I encountered limitations along the way, particularly with the lab's IAM permissions preventing access to the AgentCore Code Interpreter. Instead of allowing that limitation to stop the project, I retained a deterministic local calculation fallback. The refund functionality also remains a simulation: it demonstrates the intended workflow but does not initiate real refunds or transfer money. The Knowledge Base was not configured, and the Gateway currently uses no authorizer, so these are areas I would address before considering the solution production-ready.
+
+Overall, this project taught me to approach agentic AI engineering with a balance of innovation, security, reliability, cost awareness, and honest evaluation. I am proud of the working implementation and the progress I made in integrating and testing multiple AWS services. Most importantly, I now better understand that a successful AI agent is not just one that can respond intelligently, but one that uses its tools responsibly, handles limitations transparently, and can be tested and monitored reliably.
