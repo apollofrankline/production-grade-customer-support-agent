@@ -48,3 +48,16 @@
 
 ## Immediate Next Step
 - Complete the final repository and secret review, then create a verified Git commit and push it to origin/master.
+
+## Managed Knowledge Base S3 Connector — December 2, 2026
+- AWS Region: us-east-1
+- Account: 592362302766
+- Knowledge Base: apollo-customer-support-kb
+- Knowledge Base ID: FDYYOZPQQB (ACTIVE)
+- S3 Data Source: apollo-customer-support-catalog
+- Data Source ID: 3C4N0FUVSI (initial status CREATING)
+- S3 Bucket: apollo-cs-agent-kb-2026
+- Inclusion Prefix: product_catalog.txt
+- Completed: Managed Knowledge Base and managed S3 connector created
+- Pending: Verify data source AVAILABLE; resolve catalog return-policy conflict; ingest catalog
+- Next: Verify connector status
