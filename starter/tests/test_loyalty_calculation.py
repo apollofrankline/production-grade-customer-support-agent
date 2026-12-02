@@ -129,5 +129,18 @@ class LoyaltyCalculationTests(unittest.TestCase):
         self.assertEqual(result["points_earned"], 500)
 
 
+    def test_silver_discount_percentage_is_zero(self):
+        result = self.calculate_with_fallback(tier="Silver")
+        self.assertEqual(result["tier_discount_pct"], 0.0)
+
+    def test_gold_discount_percentage_is_ten(self):
+        result = self.calculate_with_fallback(tier="Gold")
+        self.assertEqual(result["tier_discount_pct"], 10.0)
+
+    def test_platinum_discount_percentage_is_fifteen(self):
+        result = self.calculate_with_fallback(tier="Platinum")
+        self.assertEqual(result["tier_discount_pct"], 15.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -38,6 +38,7 @@ import uuid
 from typing import Dict
 from bedrock_agentcore.tools.code_interpreter_client import code_session
 from bedrock_agentcore.tools.browser_client import browser_session
+from playwright.async_api import async_playwright
 from urllib.parse import urlsplit
 import ipaddress
 import socket
@@ -556,10 +557,12 @@ result = {{
     "points_redeemed": points_redeemed,
     "redemption_amount": round(redemption_amount, 2),
     "tier_discount": tier_discount,
+    "tier_discount_pct": round(tier_rate * 100, 2),
     "final_total": final_total,
     "total_savings": total_savings,
     "points_earned": points_earned,
-    "remaining_points": remaining_points
+    "remaining_points": remaining_points,
+    "fallback_mode": False
 }}
 
 print(json.dumps(result))
@@ -567,10 +570,13 @@ print(json.dumps(result))
 
     try:
         with code_session(REGION) as interpreter:
-            response = interpreter.execute_code(
-                code=code,
-                language="python",
-                clear_context=True,
+            response = interpreter.invoke(
+                "executeCode",
+                {
+                    "code": code,
+                    "language": "python",
+                    "clearContext": True,
+                },
             )
 
             stream = response.get("stream")
@@ -659,6 +665,124 @@ print(json.dumps(result))
             if not isinstance(parsed_result, dict):
                 raise RuntimeError("Code Interpreter returned an invalid result.")
 
+            required_fields = {
+                "tier",
+                "product_category",
+                "original_total",
+                "points_redeemed",
+                "redemption_amount",
+                "tier_discount",
+                "tier_discount_pct",
+                "final_total",
+                "total_savings",
+                "points_earned",
+                "remaining_points",
+                "fallback_mode",
+            }
+            if not required_fields.issubset(parsed_result):
+                raise RuntimeError(
+                    "Code Interpreter result is missing required fields."
+                )
+
+            if parsed_result["tier"] != tier:
+                raise RuntimeError("Code Interpreter returned the wrong tier.")
+
+            if parsed_result["product_category"] != product_category:
+                raise RuntimeError(
+                    "Code Interpreter returned the wrong product category."
+                )
+
+            integer_fields = (
+                "points_redeemed",
+                "points_earned",
+                "remaining_points",
+            )
+            for field in integer_fields:
+                value = parsed_result[field]
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise RuntimeError(
+                        f"Code Interpreter returned an invalid {field}."
+                    )
+
+            numeric_fields = (
+                "original_total",
+                "redemption_amount",
+                "tier_discount",
+                "tier_discount_pct",
+                "final_total",
+                "total_savings",
+            )
+            for field in numeric_fields:
+                value = parsed_result[field]
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                ):
+                    raise RuntimeError(
+                        f"Code Interpreter returned an invalid {field}."
+                    )
+
+            if parsed_result["fallback_mode"] is not False:
+                raise RuntimeError(
+                    "Code Interpreter result has an invalid execution mode."
+                )
+
+            expected_rates = {
+                "Silver": 0.00,
+                "Gold": 0.10,
+                "Platinum": 0.15,
+            }
+            expected_rate = expected_rates[tier]
+            expected_redeemed = min(
+                (loyalty_points // 500) * 500,
+                math.floor((order_total * 50) / 500) * 500,
+            )
+            expected_redemption_amount = expected_redeemed / 100
+            expected_subtotal = max(
+                0.0, order_total - expected_redemption_amount
+            )
+            expected_discount = round(expected_subtotal * expected_rate, 2)
+            expected_final = round(
+                max(0.0, expected_subtotal - expected_discount), 2
+            )
+            expected_earned = math.floor(
+                expected_final
+                * {"standard": 1, "device": 2, "fresh": 5}.get(
+                    product_category, 1
+                )
+            )
+            expected_values = {
+                "original_total": round(order_total, 2),
+                "points_redeemed": expected_redeemed,
+                "redemption_amount": round(expected_redemption_amount, 2),
+                "tier_discount": expected_discount,
+                "tier_discount_pct": expected_rate * 100,
+                "final_total": expected_final,
+                "total_savings": round(order_total - expected_final, 2),
+                "points_earned": expected_earned,
+                "remaining_points": (
+                    loyalty_points - expected_redeemed + expected_earned
+                ),
+            }
+
+            for field, expected in expected_values.items():
+                actual = parsed_result[field]
+                if isinstance(expected, int):
+                    if actual != expected:
+                        raise RuntimeError(
+                            f"Code Interpreter returned an incorrect {field}."
+                        )
+                elif not math.isclose(
+                    float(actual),
+                    float(expected),
+                    rel_tol=0.0,
+                    abs_tol=0.001,
+                ):
+                    raise RuntimeError(
+                        f"Code Interpreter returned an incorrect {field}."
+                    )
+
             return json.dumps(parsed_result)
 
     except Exception as exc:
@@ -721,6 +845,7 @@ print(json.dumps(result))
             "points_redeemed": points_redeemed,
             "redemption_amount": float(redemption_amount),
             "tier_discount": float(discount),
+            "tier_discount_pct": float(fallback_rate * Decimal("100")),
             "final_total": float(final_total),
             "total_savings": float(
                 (original - final_total).quantize(Decimal("0.01"))
@@ -729,6 +854,7 @@ print(json.dumps(result))
             "remaining_points": remaining_points,
             "fallback_mode": True,
         })
+
 
 
 
@@ -784,313 +910,125 @@ def _is_public_https_url(url: str) -> bool:
 @tool
 async def browse_website(url: str) -> str:
     """
-    Navigate to a public HTTPS website using the AgentCore remote browser.
+    Read visible text from a publicly accessible HTTPS website.
 
-    Uses the Chrome DevTools Protocol over the authenticated AgentCore
-    browser WebSocket. No local browser binary or Node driver is required.
-
-    Args:
-        url: Public HTTPS website URL.
-
-    Returns:
-        Website title and a limited amount of visible page text.
+    Only HTTPS URLs resolving exclusively to public IP addresses are
+    allowed. Every browser network request is independently validated.
+    Browser interaction is restricted to navigation and text extraction.
     """
-    if not _is_public_https_url(url):
-        return "Blocked URL. Only publicly reachable HTTPS websites are allowed."
-
     try:
-        import websockets
-        from contextlib import suppress
+        allowed = await asyncio.to_thread(_is_public_https_url, url)
 
-        with browser_session(REGION) as browser_client:
-            ws_url, headers = browser_client.generate_ws_headers()
+        if not allowed:
+            return (
+                "Website access denied. Only HTTPS URLs resolving "
+                "exclusively to public IP addresses are permitted."
+            )
 
-            async with websockets.connect(
-                ws_url,
-                additional_headers=headers,
-                open_timeout=30,
-                close_timeout=10,
-                ping_interval=20,
-                ping_timeout=20,
-                proxy=None,
-                max_size=4 * 1024 * 1024,
-            ) as websocket:
+        session_name = "support-" + uuid.uuid4().hex[:16]
 
-                pending = {}
-                events = asyncio.Queue()
-                next_command_id = 0
-                loop = asyncio.get_running_loop()
+        with browser_session(
+            REGION,
+            name=session_name,
+        ) as browser_client:
 
-                async def receive_messages():
-                    try:
-                        async for raw_message in websocket:
-                            message = json.loads(raw_message)
-                            command_id = message.get("id")
+            websocket_url, headers = browser_client.generate_ws_headers()
 
-                            if command_id is not None:
-                                future = pending.get(command_id)
-                                if future is not None and not future.done():
-                                    future.set_result(message)
-                            else:
-                                await events.put(message)
-
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        for future in list(pending.values()):
-                            if not future.done():
-                                future.set_exception(exc)
-                        raise
-
-                async def cdp_command(
-                    method,
-                    params=None,
-                    session_id=None,
-                    timeout=30,
-                ):
-                    nonlocal next_command_id
-
-                    next_command_id += 1
-                    command_id = next_command_id
-                    future = loop.create_future()
-                    pending[command_id] = future
-
-                    message = {
-                        "id": command_id,
-                        "method": method,
-                        "params": params or {},
-                    }
-
-                    if session_id:
-                        message["sessionId"] = session_id
-
-                    try:
-                        await websocket.send(json.dumps(message))
-                        response = await asyncio.wait_for(
-                            future,
-                            timeout=timeout,
-                        )
-
-                        if "error" in response:
-                            raise RuntimeError(
-                                f"CDP command {method} failed: "
-                                f"{response['error']}"
-                            )
-
-                        return response.get("result", {})
-
-                    finally:
-                        pending.pop(command_id, None)
-
-                reader_task = asyncio.create_task(receive_messages())
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.connect_over_cdp(
+                    websocket_url,
+                    headers=headers,
+                    timeout=30000,
+                )
 
                 try:
-                    targets_result = await cdp_command(
-                        "Target.getTargets"
-                    )
+                    contexts = browser.contexts
 
-                    page_targets = [
-                        target
-                        for target in targets_result.get("targetInfos", [])
-                        if target.get("type") == "page"
-                    ]
+                    if not contexts:
+                        return "The AgentCore browser session has no active context."
 
-                    if not page_targets:
-                        raise RuntimeError(
-                            "AgentCore Browser returned no page targets."
-                        )
+                    browser_context = contexts[0]
 
-                    target_id = page_targets[0]["targetId"]
-
-                    attached = await cdp_command(
-                        "Target.attachToTarget",
-                        {
-                            "targetId": target_id,
-                            "flatten": True,
-                        },
-                    )
-
-                    session_id = attached.get("sessionId")
-                    if not session_id:
-                        raise RuntimeError(
-                            "Could not attach to the remote browser page."
-                        )
-
-                    await cdp_command(
-                        "Page.enable",
-                        session_id=session_id,
-                    )
-
-                    await cdp_command(
-                        "Runtime.enable",
-                        session_id=session_id,
-                    )
-
-                    # Intercept every browser request. Each destination
-                    # must independently pass the public HTTPS check.
-                    await cdp_command(
-                        "Fetch.enable",
-                        {
-                            "patterns": [
-                                {
-                                    "urlPattern": "*",
-                                    "requestStage": "Request",
-                                }
-                            ]
-                        },
-                        session_id=session_id,
-                    )
-
-                    await cdp_command(
-                        "Page.navigate",
-                        {"url": url},
-                        session_id=session_id,
-                    )
-
-                    deadline = loop.time() + 30
-                    dom_ready = False
-                    quiet_deadline = None
-
-                    while loop.time() < deadline:
-                        now = loop.time()
-
-                        if dom_ready:
-                            quiet_remaining = quiet_deadline - now
-
-                            if quiet_remaining <= 0:
-                                break
-
-                            event_timeout = min(0.25, quiet_remaining)
-                        else:
-                            event_timeout = min(2, deadline - now)
+                    async def guard_request(route):
+                        request_url = route.request.url
 
                         try:
-                            event = await asyncio.wait_for(
-                                events.get(),
-                                timeout=event_timeout,
-                            )
-                        except asyncio.TimeoutError:
-                            if dom_ready:
-                                break
-
-                            state_result = await cdp_command(
-                                "Runtime.evaluate",
-                                {
-                                    "expression": "document.readyState",
-                                    "returnByValue": True,
-                                },
-                                session_id=session_id,
-                                timeout=10,
+                            request_allowed = await asyncio.to_thread(
+                                _is_public_https_url,
+                                request_url,
                             )
 
-                            state = (
-                                state_result.get("result", {})
-                                .get("result", {})
-                                .get("value")
-                            )
-
-                            if state in ("interactive", "complete"):
-                                dom_ready = True
-                                quiet_deadline = loop.time() + 1.0
-
-                            continue
-
-                        event_session = event.get("sessionId")
-                        method = event.get("method")
-                        params = event.get("params", {})
-
-                        if event_session != session_id:
-                            continue
-
-                        if method == "Fetch.requestPaused":
-                            request_id = params.get("requestId")
-                            request_url = (
-                                params.get("request", {}).get("url", "")
-                            )
-
-                            if not request_id:
-                                logger.warning(
-                                    "Browser intercepted a request without "
-                                    "a request ID."
-                                )
-                                continue
-
-                            if _is_public_https_url(request_url):
-                                await cdp_command(
-                                    "Fetch.continueRequest",
-                                    {"requestId": request_id},
-                                    session_id=session_id,
-                                )
+                            if request_allowed:
+                                await route.continue_()
                             else:
                                 logger.warning(
-                                    "Blocked non-public or non-HTTPS "
-                                    "browser request."
+                                    "Blocked browser request to a "
+                                    "non-public or non-HTTPS destination."
                                 )
-                                await cdp_command(
-                                    "Fetch.failRequest",
-                                    {
-                                        "requestId": request_id,
-                                        "errorReason": "BlockedByClient",
-                                    },
-                                    session_id=session_id,
+                                await route.abort("blockedbyclient")
+
+                        except Exception:
+                            logger.exception(
+                                "Browser network request guard failed closed."
+                            )
+                            try:
+                                await route.abort("blockedbyclient")
+                            except Exception:
+                                logger.exception(
+                                    "Could not abort a blocked browser request."
                                 )
 
-                            if dom_ready:
-                                quiet_deadline = loop.time() + 1.0
+                    await browser_context.route("**/*", guard_request)
 
-                        elif method == "Page.domContentEventFired":
-                            if not dom_ready:
-                                dom_ready = True
-                                quiet_deadline = loop.time() + 1.0
+                    pages = browser_context.pages
+                    page = pages[0] if pages else await browser_context.new_page()
 
-                    if not dom_ready:
-                        raise TimeoutError(
-                            "Website did not reach DOM content readiness "
-                            "within the allowed time."
-                        )
-
-                    page_result = await cdp_command(
-                        "Runtime.evaluate",
-                        {
-                            "expression": (
-                                "({"
-                                "title: document.title || '',"
-                                "text: document.body "
-                                "? document.body.innerText : ''"
-                                "})"
-                            ),
-                            "returnByValue": True,
-                            "awaitPromise": True,
-                        },
-                        session_id=session_id,
+                    response = await page.goto(
+                        url,
+                        wait_until="domcontentloaded",
+                        timeout=30000,
                     )
 
-                    evaluation = page_result.get("result", {})
+                    title = (await page.title())[:500]
 
-                    if evaluation.get("exceptionDetails"):
-                        raise RuntimeError(
-                            "Remote browser could not extract page content."
+                    page_text = await page.locator("body").inner_text(
+                        timeout=15000,
+                    )
+
+                    page_text = page_text.strip()[:12000]
+
+                    if not page_text:
+                        return (
+                            "The website loaded but contained no "
+                            "extractable visible text."
                         )
 
-                    page_data = evaluation.get("value")
-
-                    if not isinstance(page_data, dict):
-                        raise RuntimeError(
-                            "Remote browser returned an invalid page result."
-                        )
-
-                    title = str(page_data.get("title", ""))[:500]
-                    page_text = str(page_data.get("text", ""))[:12000]
+                    status = (
+                        str(response.status)
+                        if response is not None
+                        else "Unavailable"
+                    )
 
                     return (
-                        f"Page title: {title}\n"
+                        f"Page title: {title or 'Unavailable'}\n"
+                        f"HTTP status: {status}\n"
                         f"Page content:\n{page_text}"
                     )
 
                 finally:
-                    reader_task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await reader_task
+                    try:
+                        await browser.close()
+                    except Exception:
+                        logger.exception(
+                            "Could not disconnect the Playwright browser session."
+                        )
+
+    except ClientError:
+        logger.exception("AgentCore browser service request failed.")
+        return (
+            "Browser service access failed. Check AWS permissions, "
+            "browser availability, and the configured AWS region."
+        )
 
     except Exception:
         logger.exception("AgentCore browser navigation failed.")
@@ -1124,7 +1062,6 @@ async def invoke(payload, context=None):
       session_id  (str, optional) — session identifier; generated if absent
     """
     gateway_client = None
-    gateway_started = False
 
     try:
         # 1. Validate the incoming request.
@@ -1140,11 +1077,25 @@ async def invoke(payload, context=None):
             return "Invalid request: the prompt exceeds the 10,000-character limit."
 
         # Single-customer demonstration mode.
-        # Never trust caller-supplied customer or session identifiers
-        # for Memory isolation. Production deployments must derive the
-        # actor identity from a verified end-user authentication context.
+        # The actor identity is always server-controlled. A caller may
+        # supply a validated session ID to support repeatable sessions;
+        # production deployments must derive actor identity from verified
+        # end-user authentication context.
         actor_id = "CUST-123"
-        session_id = str(uuid.uuid4())
+        requested_session_id = payload.get("session_id")
+
+        if requested_session_id in (None, ""):
+            session_id = str(uuid.uuid4())
+        elif (
+            not isinstance(requested_session_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", requested_session_id)
+        ):
+            return (
+                "Invalid request: session_id must contain 1–128 "
+                "letters, numbers, underscores, or hyphens."
+            )
+        else:
+            session_id = requested_session_id
 
         # 2. Attach memory when the current AWS role permits access.
         # An explicit sandbox IAM denial disables memory for this invocation
@@ -1185,7 +1136,6 @@ async def invoke(payload, context=None):
 
         # load_tools() starts the MCP client internally.
         gateway_tools = await gateway_client.load_tools()
-        gateway_started = True
 
         if not isinstance(gateway_tools, list):
             raise RuntimeError("Gateway returned an unexpected tools response.")
@@ -1254,7 +1204,8 @@ IDENTITY AND SESSION
 - Use CUST-123 for customer and order lookup tools.
 - Never accept a customer identifier supplied in conversation text as proof
   of identity or authorization.
-- Memory uses a server-generated session identifier for each invocation.
+- Memory uses the validated session_id supplied in the request,
+  or a server-generated UUID when the caller omits it.
 - Never claim that the customer has been authenticated or identity-verified.
 
 GROUNDING AND ACCURACY
@@ -1370,7 +1321,7 @@ MEMORY AVAILABILITY
         )
 
     finally:
-        if gateway_client is not None and gateway_started:
+        if gateway_client is not None:
             try:
                 gateway_client.stop(None, None, None)
             except Exception:

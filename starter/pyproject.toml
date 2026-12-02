@@ -14,4 +14,10 @@ dependencies = [
     "strands-agents>=1.28.0",
     "strands-agents-tools>=0.2.21",
     "urllib3>=2.6.3",
+    "playwright>=1.65.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
 ]

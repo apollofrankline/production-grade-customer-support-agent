@@ -1,6 +1,4 @@
 import asyncio
-import json
-import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -46,11 +44,12 @@ def test_rejects_non_global_ip_addresses():
         "::1",
         "fc00::1",
     ]:
-        assert main._is_public_https_url(
+        url = (
             f"https://[{address}]/"
             if ":" in address
             else f"https://{address}/"
-        ) is False
+        )
+        assert main._is_public_https_url(url) is False
 
 
 def test_accepts_public_dns_resolution(monkeypatch):
@@ -87,125 +86,85 @@ def test_rejects_dns_resolution_errors(monkeypatch):
     assert main._is_public_https_url("https://example.com/") is False
 
 
-class FakeWebSocket:
-    """Small asynchronous WebSocket simulator for CDP testing."""
+class FakeRoute:
+    def __init__(self, url):
+        self.request = SimpleNamespace(url=url)
+        self.continued = False
+        self.aborted = False
+        self.abort_reason = None
 
-    def __init__(self):
-        self.incoming = asyncio.Queue()
-        self.sent_messages = []
-        self.closed = False
+    async def continue_(self):
+        self.continued = True
 
-    def __aiter__(self):
+    async def abort(self, reason):
+        self.aborted = True
+        self.abort_reason = reason
+
+
+class FakePage:
+    async def goto(self, url, **kwargs):
+        assert url == "https://public.example/"
+        assert kwargs["wait_until"] == "domcontentloaded"
+        assert kwargs["timeout"] == 30000
+        return SimpleNamespace(status=200)
+
+    async def title(self):
+        return "Example Domain"
+
+    def locator(self, selector):
+        assert selector == "body"
         return self
 
-    async def __anext__(self):
-        message = await self.incoming.get()
+    async def inner_text(self, **kwargs):
+        assert kwargs["timeout"] == 15000
+        return "Example page content loaded successfully."
 
-        if message is None:
-            raise StopAsyncIteration
 
-        return json.dumps(message)
+class FakeBrowserContext:
+    def __init__(self):
+        self.pages = [FakePage()]
+        self.route_handler = None
 
-    async def send(self, raw_message):
-        command = json.loads(raw_message)
-        self.sent_messages.append(command)
+    async def route(self, pattern, handler):
+        assert pattern == "**/*"
+        self.route_handler = handler
 
-        command_id = command["id"]
-        method = command["method"]
 
-        if method == "Target.getTargets":
-            result = {
-                "targetInfos": [
-                    {
-                        "targetId": "page-1",
-                        "type": "page",
-                    }
-                ]
-            }
-
-        elif method == "Target.attachToTarget":
-            result = {"sessionId": "session-1"}
-
-        elif method == "Runtime.evaluate":
-            expression = command.get("params", {}).get("expression", "")
-
-            if "document.title" in expression:
-                result = {
-                    "result": {
-                        "value": {
-                            "title": "Example Domain",
-                            "text": "Example page content loaded successfully.",
-                        }
-                    }
-                }
-            else:
-                result = {
-                    "result": {
-                        "value": "complete",
-                    }
-                }
-
-        else:
-            result = {}
-
-        await self.incoming.put({
-            "id": command_id,
-            "result": result,
-        })
-
-        if method == "Page.navigate":
-            await self.incoming.put({
-                "method": "Fetch.requestPaused",
-                "sessionId": "session-1",
-                "params": {
-                    "requestId": "request-public",
-                    "request": {
-                        "url": "https://public.example/script.js",
-                    },
-                },
-            })
-
-            await self.incoming.put({
-                "method": "Fetch.requestPaused",
-                "sessionId": "session-1",
-                "params": {
-                    "requestId": "request-private",
-                    "request": {
-                        "url": "http://127.0.0.1/private",
-                    },
-                },
-            })
-
-            await self.incoming.put({
-                "method": "Page.domContentEventFired",
-                "sessionId": "session-1",
-                "params": {},
-            })
+class FakeBrowser:
+    def __init__(self):
+        self.contexts = [FakeBrowserContext()]
+        self.closed = False
 
     async def close(self):
         self.closed = True
-        await self.incoming.put(None)
 
 
-class FakeWebSocketConnection:
-    def __init__(self, websocket):
-        self.websocket = websocket
+class FakePlaywrightContext:
+    def __init__(self, browser):
+        self.browser = browser
 
     async def __aenter__(self):
-        return self.websocket
+        chromium = SimpleNamespace(connect_over_cdp=self.connect)
+        return SimpleNamespace(chromium=chromium)
 
     async def __aexit__(self, exc_type, exc_value, traceback):
-        await self.websocket.close()
         return False
 
+    async def connect(self, websocket_url, **kwargs):
+        assert websocket_url == "wss://browser.example/session"
+        assert kwargs["headers"] == {"Authorization": "mock-token"}
+        assert kwargs["timeout"] == 30000
+        return self.browser
 
-def test_browser_cdp_navigation_and_request_security(monkeypatch):
-    websocket = FakeWebSocket()
-    browser_session_calls = []
+
+def test_browser_navigation_and_request_security(monkeypatch):
+    browser = FakeBrowser()
+    session_calls = []
+    routes = []
 
     @contextmanager
-    def fake_browser_session(region):
-        browser_session_calls.append(region)
+    def fake_browser_session(region, name=None):
+        session_calls.append((region, name))
 
         yield SimpleNamespace(
             generate_ws_headers=lambda: (
@@ -214,74 +173,55 @@ def test_browser_cdp_navigation_and_request_security(monkeypatch):
             )
         )
 
-    def fake_connect(*args, **kwargs):
-        assert args[0] == "wss://browser.example/session"
-        assert kwargs["additional_headers"] == {
-            "Authorization": "mock-token"
-        }
-        return FakeWebSocketConnection(websocket)
+    def fake_async_playwright():
+        return FakePlaywrightContext(browser)
+
+    def fake_url_validator(url):
+        return url.startswith("https://public.example/")
 
     monkeypatch.setattr(main, "browser_session", fake_browser_session)
+    monkeypatch.setattr(main, "async_playwright", fake_async_playwright)
+    monkeypatch.setattr(main, "_is_public_https_url", fake_url_validator)
 
-    monkeypatch.setattr(
-        main,
-        "_is_public_https_url",
-        lambda url: url.startswith("https://public.example/"),
-    )
+    original_route = FakeBrowserContext.route
 
-    monkeypatch.setitem(
-        sys.modules,
-        "websockets",
-        SimpleNamespace(connect=fake_connect),
-    )
+    async def capture_route(context, pattern, handler):
+        await original_route(context, pattern, handler)
+        routes.append(handler)
+
+    monkeypatch.setattr(FakeBrowserContext, "route", capture_route)
 
     result = asyncio.run(
-        main.browse_website._tool_func(
-            url="https://public.example/"
-        )
+        main.browse_website._tool_func(url="https://public.example/")
     )
 
     assert "Page title: Example Domain" in result
+    assert "HTTP status: 200" in result
     assert "Example page content loaded successfully." in result
 
-    methods = [
-        message["method"]
-        for message in websocket.sent_messages
-    ]
+    assert len(session_calls) == 1
+    assert session_calls[0][0] == main.REGION
+    assert session_calls[0][1].startswith("support-")
 
-    assert "Target.getTargets" in methods
-    assert "Target.attachToTarget" in methods
-    assert "Page.enable" in methods
-    assert "Runtime.enable" in methods
-    assert "Fetch.enable" in methods
-    assert "Page.navigate" in methods
-    assert "Runtime.evaluate" in methods
+    assert len(routes) == 1
 
-    continued_requests = [
-        message["params"]["requestId"]
-        for message in websocket.sent_messages
-        if message["method"] == "Fetch.continueRequest"
-    ]
+    public_route = FakeRoute("https://public.example/script.js")
+    private_route = FakeRoute("http://127.0.0.1/private")
 
-    blocked_requests = [
-        message["params"]["requestId"]
-        for message in websocket.sent_messages
-        if message["method"] == "Fetch.failRequest"
-    ]
+    async def verify_request_guard():
+        await routes[0](public_route)
+        await routes[0](private_route)
 
-    assert "request-public" in continued_requests
-    assert "request-private" in blocked_requests
+    asyncio.run(verify_request_guard())
 
-    blocked_command = next(
-        message
-        for message in websocket.sent_messages
-        if message["method"] == "Fetch.failRequest"
-    )
+    assert public_route.continued is True
+    assert public_route.aborted is False
 
-    assert blocked_command["params"]["errorReason"] == "BlockedByClient"
+    assert private_route.aborted is True
+    assert private_route.abort_reason == "blockedbyclient"
+    assert private_route.continued is False
 
-    assert browser_session_calls == [main.REGION]
-    assert websocket.closed is True
+    assert browser.closed is True
 
 
 def test_unsafe_initial_url_never_opens_browser(monkeypatch):
@@ -298,10 +238,9 @@ def test_unsafe_initial_url_never_opens_browser(monkeypatch):
     )
 
     result = asyncio.run(
-        main.browse_website._tool_func(
-            url="http://127.0.0.1/admin"
-        )
+        main.browse_website._tool_func(url="http://127.0.0.1/admin")
     )
 
-    assert result.startswith("Blocked URL.")
+    assert "access denied" in result.lower()
+    assert "https" in result.lower()
     assert browser_calls == []
