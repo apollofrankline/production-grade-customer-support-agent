@@ -61,3 +61,14 @@
 - Completed: Managed Knowledge Base and managed S3 connector created
 - Pending: Verify data source AVAILABLE; resolve catalog return-policy conflict; ingest catalog
 - Next: Verify connector status
+
+## Catalog Policy Correction — December 2, 2026
+- AWS Region: us-east-1
+- Knowledge Base ID: FDYYOZPQQB (ACTIVE)
+- Data Source ID: 3C4N0FUVSI (AVAILABLE)
+- Catalog: starter/product_catalog.txt
+- S3 Object: s3://apollo-cs-agent-kb-2026/product_catalog.txt
+- Policy handling: General electronics return window remains 15 days.
+- Conflicting product-specific 30-day claims are explicitly marked UNVERIFIED.
+- Ingestion: Not yet started.
+- Next: Verify S3 synchronization, then start ingestion.

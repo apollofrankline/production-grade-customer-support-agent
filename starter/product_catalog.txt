@@ -9,7 +9,9 @@ Connectivity: Bluetooth 5.3, USB-C charging
 Features: Active Noise Cancellation, Transparency Mode, Foldable design
 Compatibility: iOS, Android, Windows, Mac
 Warranty: 1-year limited warranty
-Return Policy: 30 days unopened, 15 days opened
+Return Policy:
+- Opened: 15 days, consistent with the general electronics return window.
+- Unopened: The original product entry states 30 days. This product-specific term is UNVERIFIED and must not be promised as confirmed policy until authorized confirmation is obtained.
 
 ### Kindle Paperwhite (PROD-002)
 Price: $139.99
@@ -19,7 +21,10 @@ Battery: Up to 10 weeks
 Waterproof: IPX8 rated
 Connectivity: Wi-Fi and optional Cellular
 Warranty: 1 year
-Return Policy: 30 days
+Return Policy:
+- The original product entry states 30 days.
+- This product-specific 30-day term is UNVERIFIED because the general electronics policy states 15 days.
+- Do not promise a 30-day return window until authorized confirmation is obtained.
 
 ### Echo Dot 5th Gen (PROD-003)
 Price: $49.99
@@ -27,7 +32,10 @@ Speaker: 1.73 inch front-firing speaker
 Smart Home: Zigbee, Matter, Thread compatible
 Features: Alexa built-in, temperature sensor, motion detection
 Warranty: 1 year
-Return Policy: 30 days
+Return Policy:
+- The original product entry states 30 days.
+- This product-specific 30-day term is UNVERIFIED because the general electronics policy states 15 days.
+- Do not promise a 30-day return window until authorized confirmation is obtained.
 
 ### Amazon Halo Rise (PROD-004)
 Price: $139.99
@@ -36,50 +44,59 @@ Type: Non-wearable bedside device
 Power: Plugs into wall
 Includes: Free 6-month Halo membership
 Warranty: 1 year
+Return Policy: No product-specific return window is documented. Refer to the general electronics return policy and verify eligibility through Your Orders.
 
 ## Return and Refund Policy
 
 ### Return Windows
-- Standard items: 30 days from delivery date
-- Electronics: 15 days from delivery date
-- All items must be in original condition with all accessories included
-- Free returns for Prime members
+- Standard items: 30 days from delivery date.
+- Electronics: 15 days from delivery date.
+- All items must be in original condition with all accessories included.
+- Free returns for Prime members.
+
+### Important Policy Clarification
+- The general electronics return window documented in this source is 15 days from delivery.
+- Some individual product entries contain a 30-day return claim.
+- Those conflicting product-specific 30-day claims are UNVERIFIED and are not approved exceptions in this reference.
+- Do not tell customers that Kindle Paperwhite, Echo Dot 5th Gen, or unopened Wireless Headphones Pro qualify for 30 days as a confirmed policy.
+- Do not invent exceptions or silently override the general policy.
+- When a customer asks about a conflicting product-specific return period, explain that the general electronics window is 15 days and direct them to Your Orders or an authorized support representative to confirm eligibility for their specific item.
 
 ### Refund Timeline
-- Credit or Debit Card: 3-5 business days
-- Amazon Gift Card: 2-3 hours
-- Bank Account via ACH: up to 10 business days
+- Credit or Debit Card: 3-5 business days.
+- Amazon Gift Card: 2-3 hours.
+- Bank Account via ACH: up to 10 business days.
 
 ### How to Start a Return
-1. Go to Your Orders in your Amazon account
-2. Select the item you want to return
-3. Choose a reason and preferred return method
-4. Print the label or show QR code at the drop-off point
+1. Go to Your Orders in your Amazon account.
+2. Select the item you want to return.
+3. Choose a reason and preferred return method.
+4. Print the label or show QR code at the drop-off point.
 
 ## Loyalty Rewards Program
 
 ### Tiers
-- Silver: 0 to 999 points
-- Gold: 1000 to 4999 points
-- Platinum: 5000 or more points
+- Silver: 0 to 999 points.
+- Gold: 1000 to 4999 points.
+- Platinum: 5000 or more points.
 
 ### Earning Points
-- Standard items: 1 point per $1 spent
-- Amazon devices: 2 points per $1 spent
-- Amazon Fresh: 5 points per $1 spent
+- Standard items: 1 point per $1 spent.
+- Amazon devices: 2 points per $1 spent.
+- Amazon Fresh: 5 points per $1 spent.
 
 ### Redeeming Points
-- 100 points equals $1 discount
-- Minimum redemption is 500 points
-- Points are valid for 2 years from the date earned
+- 100 points equals $1 discount.
+- Minimum redemption is 500 points.
+- Points are valid for 2 years from the date earned.
 
 ### Tier Benefits
-- Gold: Free expedited shipping, 10% discount on accessories
-- Platinum: Free same-day shipping, 15% discount, priority customer support
+- Gold: Free expedited shipping, 10% discount on accessories.
+- Platinum: Free same-day shipping, 15% discount, priority customer support.
 
 ## Order Status Definitions
-- PROCESSING: Order confirmed and being prepared for shipment
-- SHIPPED: Package handed to the carrier
-- OUT FOR DELIVERY: Package is with the local delivery agent today
-- DELIVERED: Package confirmed as delivered
-- CANCELLED: Order cancelled and refund initiated automatically
+- PROCESSING: Order confirmed and being prepared for shipment.
+- SHIPPED: Package handed to the carrier.
+- OUT FOR DELIVERY: Package is with the local delivery agent today.
+- DELIVERED: Package confirmed as delivered.
+- CANCELLED: Order cancelled and refund initiated automatically.
