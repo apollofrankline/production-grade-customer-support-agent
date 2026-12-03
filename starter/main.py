@@ -72,7 +72,7 @@ os.environ["BYPASS_TOOL_CONSENT"] = "true"
 # MEMORY_ID   format: shown in the AgentCore Memory console
 
 GATEWAY_URL = "https://customersupportgateway-1upnphetsw.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp"
-KB_ID       = ""  # Knowledge Base not provisioned yet
+KB_ID       = "FDYYOZPQQB"  # Active Managed Knowledge Base
 REGION      = "us-east-1"
 MEMORY_ID   = "customer_support_agent_mem-SG3BfhCcq4"
 
@@ -396,6 +396,11 @@ def search_knowledge_base(query: str) -> str:
         response = _bedrock_runtime.retrieve(
             knowledgeBaseId=KB_ID,
             retrievalQuery={"text": query},
+            retrievalConfiguration={
+                "managedSearchConfiguration": {
+                    "numberOfResults": 5,
+                }
+            },
         )
 
         results = response.get("retrievalResults", [])
