@@ -270,3 +270,21 @@ Immediate next step:
 - One upstream Pydantic deprecation warning remains; no test failures.
 - No AWS resources changed; existing AgentCore runtime remains version 5.
 - Immediate next step: final repository, screenshot, and GitHub safety audit before staging.
+
+## 2026-12-04 — Existing Runtime Update Attempt
+- Preflight confirmed bedrock-agentcore-starter-toolkit 0.3.14.
+- Existing deployment configuration uses direct_code_deploy and identifies runtime customer_support_agent-x0977rERZO.
+- Existing runtime was READY at version 5 before deployment.
+- GitHub backup commit: 5cc3a1502960a8e295988cdbd5d03c8e2e8a6597.
+- Immediate next step: deploy latest validated source using the Python AgentCore toolkit, then verify runtime version and health.
+
+## 2026-12-04 — Runtime Version 6 and Live Loyalty Verification
+- AWS Region: us-east-1; Account: 592362302766.
+- Runtime: customer_support_agent-x0977rERZO, version 6, status READY.
+- Default endpoint: version 6, status READY.
+- Deployment artifact: s3://apollo-cs-agent-kb-2026/customer_support_agent/deployment.zip.
+- Live invocation: HTTP 200 using session reviewer-loyalty-live-20261204-session-002.
+- Loyalty test: Gold, 4,000 points, $100 standard order; verified $40 redemption, $6 tier discount, $54 final total, and 54 points earned.
+- Execution mode: remote Code Interpreter confirmed by validated tool result fallback_mode=false.
+- Completed: local test suite, deployment, runtime health verification, and live loyalty test.
+- Immediate next step: inspect and commit the final project state documentation to GitHub.
