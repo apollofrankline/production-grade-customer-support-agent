@@ -38,7 +38,6 @@ import uuid
 from typing import Dict
 from bedrock_agentcore.tools.code_interpreter_client import code_session
 from bedrock_agentcore.tools.browser_client import browser_session
-from playwright.async_api import async_playwright
 from urllib.parse import urlsplit
 import ipaddress
 import socket
@@ -917,10 +916,13 @@ async def browse_website(url: str) -> str:
     """
     Read visible text from a publicly accessible HTTPS website.
 
-    Only HTTPS URLs resolving exclusively to public IP addresses are
-    allowed. Every browser network request is independently validated.
-    Browser interaction is restricted to navigation and text extraction.
+    Uses the AgentCore browser session and native WebSocket CDP
+    transport. Every browser network request is independently
+    validated and blocked unless it resolves exclusively to
+    public IP addresses over HTTPS.
     """
+    import websockets
+
     try:
         allowed = await asyncio.to_thread(_is_public_https_url, url)
 
@@ -932,30 +934,61 @@ async def browse_website(url: str) -> str:
 
         session_name = "support-" + uuid.uuid4().hex[:16]
 
-        with browser_session(
-            REGION,
-            name=session_name,
-        ) as browser_client:
-
+        with browser_session(REGION, name=session_name) as browser_client:
             websocket_url, headers = browser_client.generate_ws_headers()
 
-            async with async_playwright() as playwright:
-                browser = await playwright.chromium.connect_over_cdp(
-                    websocket_url,
-                    headers=headers,
-                    timeout=30000,
-                )
+            # The WebSocket library creates its own handshake headers.
+            # Retain the AWS SigV4 authentication headers from the SDK.
+            handshake_headers = {
+                key: value
+                for key, value in headers.items()
+                if key.lower() not in {
+                    "host",
+                    "upgrade",
+                    "connection",
+                    "sec-websocket-key",
+                    "sec-websocket-version",
+                    "sec-websocket-protocol",
+                    "sec-websocket-extensions",
+                }
+            }
 
-                try:
-                    contexts = browser.contexts
+            async with websockets.connect(
+                websocket_url,
+                additional_headers=handshake_headers,
+                user_agent_header=None,
+                open_timeout=30,
+                close_timeout=10,
+                ping_interval=20,
+                ping_timeout=20,
+                max_size=4 * 1024 * 1024,
+                proxy=None,
+            ) as ws:
 
-                    if not contexts:
-                        return "The AgentCore browser session has no active context."
+                command_counter = 0
+                document_status = None
 
-                    browser_context = contexts[0]
+                def next_command_id():
+                    nonlocal command_counter
+                    command_counter += 1
+                    return command_counter
 
-                    async def guard_request(route):
-                        request_url = route.request.url
+                async def handle_event(message):
+                    nonlocal document_status
+
+                    method = message.get("method")
+                    params = message.get("params", {})
+                    event_session = message.get("sessionId")
+
+                    if method == "Network.responseReceived":
+                        response = params.get("response", {})
+                        if params.get("type") == "Document":
+                            document_status = response.get("status")
+
+                    if method == "Fetch.requestPaused":
+                        request = params.get("request", {})
+                        request_url = request.get("url", "")
+                        request_id = params.get("requestId")
 
                         try:
                             request_allowed = await asyncio.to_thread(
@@ -964,69 +997,203 @@ async def browse_website(url: str) -> str:
                             )
 
                             if request_allowed:
-                                await route.continue_()
+                                command = {
+                                    "id": next_command_id(),
+                                    "method": "Fetch.continueRequest",
+                                    "params": {"requestId": request_id},
+                                }
                             else:
                                 logger.warning(
                                     "Blocked browser request to a "
                                     "non-public or non-HTTPS destination."
                                 )
-                                await route.abort("blockedbyclient")
+                                command = {
+                                    "id": next_command_id(),
+                                    "method": "Fetch.failRequest",
+                                    "params": {
+                                        "requestId": request_id,
+                                        "errorReason": "BlockedByClient",
+                                    },
+                                }
+
+                            if event_session:
+                                command["sessionId"] = event_session
+
+                            await ws.send(json.dumps(command))
 
                         except Exception:
                             logger.exception(
-                                "Browser network request guard failed closed."
+                                "Browser request validation failed; "
+                                "attempting to block the request."
                             )
-                            try:
-                                await route.abort("blockedbyclient")
-                            except Exception:
-                                logger.exception(
-                                    "Could not abort a blocked browser request."
+
+                            if request_id:
+                                command = {
+                                    "id": next_command_id(),
+                                    "method": "Fetch.failRequest",
+                                    "params": {
+                                        "requestId": request_id,
+                                        "errorReason": "BlockedByClient",
+                                    },
+                                }
+
+                                if event_session:
+                                    command["sessionId"] = event_session
+
+                                try:
+                                    await ws.send(json.dumps(command))
+                                except Exception:
+                                    logger.exception(
+                                        "Could not send browser request block."
+                                    )
+
+                async def send_command(method, params=None, session_id=None):
+                    command_id = next_command_id()
+
+                    command = {
+                        "id": command_id,
+                        "method": method,
+                        "params": params or {},
+                    }
+
+                    if session_id:
+                        command["sessionId"] = session_id
+
+                    await ws.send(json.dumps(command))
+
+                    while True:
+                        raw_message = await asyncio.wait_for(
+                            ws.recv(),
+                            timeout=30,
+                        )
+                        message = json.loads(raw_message)
+
+                        if message.get("id") == command_id:
+                            if "error" in message:
+                                raise RuntimeError(
+                                    f"CDP command {method} failed: "
+                                    f"{message['error']}"
                                 )
+                            return message.get("result", {})
 
-                    await browser_context.route("**/*", guard_request)
+                        if "method" in message:
+                            await handle_event(message)
 
-                    pages = browser_context.pages
-                    page = pages[0] if pages else await browser_context.new_page()
+                # Discover the existing browser page.
+                targets_result = await send_command("Target.getTargets")
+                targets = targets_result.get("targetInfos", [])
 
-                    response = await page.goto(
-                        url,
-                        wait_until="domcontentloaded",
-                        timeout=30000,
+                page_targets = [
+                    target for target in targets
+                    if target.get("type") == "page"
+                ]
+
+                if page_targets:
+                    target_id = page_targets[0]["targetId"]
+                else:
+                    created = await send_command(
+                        "Target.createTarget",
+                        {"url": "about:blank"},
                     )
+                    target_id = created["targetId"]
 
-                    title = (await page.title())[:500]
+                attached = await send_command(
+                    "Target.attachToTarget",
+                    {
+                        "targetId": target_id,
+                        "flatten": True,
+                    },
+                )
+                page_session = attached["sessionId"]
 
-                    page_text = await page.locator("body").inner_text(
-                        timeout=15000,
-                    )
+                # Enable network observation and fail-closed interception.
+                await send_command(
+                    "Network.enable",
+                    session_id=page_session,
+                )
 
-                    page_text = page_text.strip()[:12000]
+                await send_command(
+                    "Fetch.enable",
+                    {
+                        "patterns": [{"urlPattern": "*", "requestStage": "Request"}]
+                    },
+                    session_id=page_session,
+                )
 
-                    if not page_text:
-                        return (
-                            "The website loaded but contained no "
-                            "extractable visible text."
-                        )
+                await send_command("Page.enable", session_id=page_session)
+                await send_command("Runtime.enable", session_id=page_session)
 
-                    status = (
-                        str(response.status)
-                        if response is not None
-                        else "Unavailable"
-                    )
+                # Navigate only after interception is active.
+                navigation = await send_command(
+                    "Page.navigate",
+                    {"url": url},
+                    session_id=page_session,
+                )
 
+                if navigation.get("errorText"):
                     return (
-                        f"Page title: {title or 'Unavailable'}\n"
-                        f"HTTP status: {status}\n"
-                        f"Page content:\n{page_text}"
+                        "Browser navigation failed: "
+                        + str(navigation["errorText"])
                     )
 
-                finally:
-                    try:
-                        await browser.close()
-                    except Exception:
-                        logger.exception(
-                            "Could not disconnect the Playwright browser session."
-                        )
+                # Wait for document readiness while continuing to process
+                # intercepted requests and network response events.
+                page_data = None
+
+                for _ in range(30):
+                    evaluation = await send_command(
+                        "Runtime.evaluate",
+                        {
+                            "expression": (
+                                "JSON.stringify({"
+                                "title: document.title || '',"
+                                "text: document.body ? document.body.innerText : '',"
+                                "readyState: document.readyState"
+                                "})"
+                            ),
+                            "returnByValue": True,
+                            "awaitPromise": True,
+                        },
+                        session_id=page_session,
+                    )
+
+                    result = evaluation.get("result", {})
+                    value = result.get("value")
+
+                    if value:
+                        page_data = json.loads(value)
+
+                        if (
+                            page_data.get("readyState") == "complete"
+                            and page_data.get("text", "").strip()
+                        ):
+                            break
+
+                    await asyncio.sleep(0.5)
+
+                if not page_data:
+                    return "The browser did not return readable page content."
+
+                title = str(page_data.get("title", ""))[:500]
+                page_text = str(page_data.get("text", "")).strip()[:12000]
+
+                if not page_text:
+                    return (
+                        "The website loaded but contained no "
+                        "extractable visible text."
+                    )
+
+                status = (
+                    str(int(document_status))
+                    if document_status is not None
+                    else "Unavailable"
+                )
+
+                return (
+                    f"Page title: {title or 'Unavailable'}\n"
+                    f"HTTP status: {status}\n"
+                    f"Page content:\n{page_text}"
+                )
 
     except ClientError:
         logger.exception("AgentCore browser service request failed.")
@@ -1259,6 +1426,22 @@ LOYALTY
   inputs by the customer.
 - Distinguish hypothetical calculations from actual account benefits.
 - Do not invent a customer's loyalty tier or points balance.
+- Treat the calculate_loyalty_discount tool response as the authoritative
+  source for the calculation and its execution mode.
+- Inspect the returned fallback_mode field before describing execution.
+- If fallback_mode is false, explicitly state that Code Interpreter
+  executed the calculation successfully and local fallback was not used.
+- If fallback_mode is true, explicitly state that the deterministic local
+  fallback was used because Code Interpreter execution was unavailable
+  or failed.
+- Never describe a local fallback calculation as Code Interpreter execution.
+- Never describe Code Interpreter execution as a local fallback.
+- Never infer execution mode from the numerical calculation results.
+- If fallback_mode is missing or cannot be verified, disclose that the
+  execution mode could not be verified.
+- Never claim that a real purchase, points redemption, or transaction
+  occurred. All requested discount calculations are hypothetical unless
+  an independently verified transaction record establishes otherwise.
 
 BROWSING
 - Use browse_website only when external website browsing is relevant

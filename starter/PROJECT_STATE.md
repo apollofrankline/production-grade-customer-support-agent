@@ -130,3 +130,31 @@ Commit and push verified documentation, then review AWS cleanup and lab budget.
 - The local fallback was previously tested; remote Code Interpreter execution remains an environmental limitation, not a completed remote integration.
 - No IAM escalation or permission broadening will be attempted in the restricted lab.
 - Next: commit and push verified documentation, then review AWS resource cleanup and budget.
+
+## Latest Working State — December 4, 2026
+
+- AWS Region: us-east-1
+- AWS Account: 592362302766
+- AgentCore Runtime: customer_support_agent-x0977rERZO
+- Runtime ARN: arn:aws:bedrock-agentcore:us-east-1:592362302766:runtime/customer_support_agent-x0977rERZO
+- Latest recorded deployed version: 5 (READY); default endpoint was recorded as version 5.
+- Deployment method: direct_code_deploy.
+- Browser implementation migrated to authenticated WebSocket CDP; Playwright dependency removed.
+- Screenshots 09–13 captured for order tracking, refund, memory, and browser evidence.
+- Previous local verification: 59 tests passed; Python syntax validation passed.
+- Dependency cleanup: Playwright and its unused greenlet dependency removed from project and lockfile.
+- Current uncommitted work includes browser test changes and loyalty execution-mode prompt clarification.
+- The loyalty prompt clarification has passed Python syntax compilation but has not yet been verified on a newly deployed runtime.
+- Remote Code Interpreter execution remains blocked by the lab IAM limitation; deterministic local fallback is available.
+- Refund processing remains simulation-only.
+- No new runtime deployment has been performed for the latest loyalty prompt change.
+- Immediate next step: review the complete application and browser-test diffs, validate the lockfile, then decide whether the existing runtime should be updated.
+
+## 2026-12-04 — Final Validation and Submission Readiness
+- Complete test suite: 59 passed, 6 subtests passed; loyalty tests: 24 passed.
+- Python syntax compilation, uv lock check, and git diff check passed.
+- Six new execution screenshots added for order tracking, refund, memory, browser, and knowledge-base evidence.
+- Browser implementation uses AgentCore BrowserClient and native WebSocket/CDP; Playwright dependency removed.
+- Remote Code Interpreter remains restricted by lab IAM; deterministic local fallback is retained. Refund processing is a simulation.
+- No new runtime deployment was performed; existing AgentCore runtime remains version 5.
+- Immediate next step: inspect staged changes, then commit and push the approved resubmission.

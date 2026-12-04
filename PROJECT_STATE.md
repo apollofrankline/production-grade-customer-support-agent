@@ -255,3 +255,18 @@ Immediate next step:
 - Removed generated test bytecode; verified __pycache__ ignore rule.
 - Local source changes have NOT been deployed to AgentCore.
 - Next: inspect AgentCore CLI deployment options and establish a non-destructive update path for the existing runtime.
+
+## 2026-12-04 — Live Knowledge Base Retrieval Evidence
+- Existing AgentCore runtime in us-east-1 returned HTTP 200 for a live knowledge-base return-policy query.
+- Captured terminal evidence: starter/screenshots/14-live-knowledge-base-retrieval.png.
+- Preserved prior knowledge-base evidence: screenshots/08a, 08b, and 08c.
+- No AWS resources were created or modified during this evidence capture.
+- Immediate next step: final repository, dependency, and GitHub consistency audit before submission.
+
+## 2026-12-04 — Final Validation Passed
+- Complete test suite: 59 passed, 6 subtests passed.
+- Loyalty tests: 24 passed.
+- Python syntax, uv lock check, and git diff check passed.
+- One upstream Pydantic deprecation warning remains; no test failures.
+- No AWS resources changed; existing AgentCore runtime remains version 5.
+- Immediate next step: final repository, screenshot, and GitHub safety audit before staging.

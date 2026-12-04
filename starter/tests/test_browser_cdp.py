@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -86,113 +87,148 @@ def test_rejects_dns_resolution_errors(monkeypatch):
     assert main._is_public_https_url("https://example.com/") is False
 
 
-class FakeRoute:
-    def __init__(self, url):
-        self.request = SimpleNamespace(url=url)
-        self.continued = False
-        self.aborted = False
-        self.abort_reason = None
-
-    async def continue_(self):
-        self.continued = True
-
-    async def abort(self, reason):
-        self.aborted = True
-        self.abort_reason = reason
-
-
-class FakePage:
-    async def goto(self, url, **kwargs):
-        assert url == "https://public.example/"
-        assert kwargs["wait_until"] == "domcontentloaded"
-        assert kwargs["timeout"] == 30000
-        return SimpleNamespace(status=200)
-
-    async def title(self):
-        return "Example Domain"
-
-    def locator(self, selector):
-        assert selector == "body"
-        return self
-
-    async def inner_text(self, **kwargs):
-        assert kwargs["timeout"] == 15000
-        return "Example page content loaded successfully."
-
-
-class FakeBrowserContext:
+class FakeWebSocket:
     def __init__(self):
-        self.pages = [FakePage()]
-        self.route_handler = None
-
-    async def route(self, pattern, handler):
-        assert pattern == "**/*"
-        self.route_handler = handler
-
-
-class FakeBrowser:
-    def __init__(self):
-        self.contexts = [FakeBrowserContext()]
+        self.messages = []
+        self.sent_commands = []
         self.closed = False
-
-    async def close(self):
-        self.closed = True
-
-
-class FakePlaywrightContext:
-    def __init__(self, browser):
-        self.browser = browser
+        self.page_session = "mock-page-session"
 
     async def __aenter__(self):
-        chromium = SimpleNamespace(connect_over_cdp=self.connect)
-        return SimpleNamespace(chromium=chromium)
+        return self
 
     async def __aexit__(self, exc_type, exc_value, traceback):
+        self.closed = True
         return False
 
-    async def connect(self, websocket_url, **kwargs):
-        assert websocket_url == "wss://browser.example/session"
-        assert kwargs["headers"] == {"Authorization": "mock-token"}
-        assert kwargs["timeout"] == 30000
-        return self.browser
+    async def send(self, raw_message):
+        command = json.loads(raw_message)
+        self.sent_commands.append(command)
+
+        method = command["method"]
+        command_id = command["id"]
+        session_id = command.get("sessionId")
+
+        # These are asynchronous responses to intercepted requests.
+        if method in {"Fetch.continueRequest", "Fetch.failRequest"}:
+            return
+
+        if method == "Target.getTargets":
+            result = {
+                "targetInfos": [
+                    {"targetId": "mock-target", "type": "page"}
+                ]
+            }
+
+        elif method == "Target.attachToTarget":
+            result = {"sessionId": self.page_session}
+
+        elif method == "Page.navigate":
+            self.messages.extend(
+                [
+                    {
+                        "method": "Fetch.requestPaused",
+                        "sessionId": self.page_session,
+                        "params": {
+                            "requestId": "public-request",
+                            "request": {
+                                "url": "https://public.example/script.js"
+                            },
+                        },
+                    },
+                    {
+                        "method": "Fetch.requestPaused",
+                        "sessionId": self.page_session,
+                        "params": {
+                            "requestId": "private-request",
+                            "request": {
+                                "url": "http://127.0.0.1/private"
+                            },
+                        },
+                    },
+                    {
+                        "method": "Network.responseReceived",
+                        "sessionId": self.page_session,
+                        "params": {
+                            "type": "Document",
+                            "response": {"status": 200},
+                        },
+                    },
+                ]
+            )
+            result = {}
+
+        elif method == "Runtime.evaluate":
+            result = {
+                "result": {
+                    "value": json.dumps(
+                        {
+                            "title": "Example Domain",
+                            "text": "Example page content loaded successfully.",
+                            "readyState": "complete",
+                        }
+                    )
+                }
+            }
+
+        else:
+            result = {}
+
+        self.messages.append(
+            {
+                "id": command_id,
+                "result": result,
+            }
+        )
+
+    async def recv(self):
+        if not self.messages:
+            raise RuntimeError("Unexpected CDP receive with no queued message")
+
+        return json.dumps(self.messages.pop(0))
 
 
 def test_browser_navigation_and_request_security(monkeypatch):
-    browser = FakeBrowser()
+    import websockets
+
+    fake_ws = FakeWebSocket()
     session_calls = []
-    routes = []
+    session_closed = []
 
     @contextmanager
     def fake_browser_session(region, name=None):
         session_calls.append((region, name))
 
-        yield SimpleNamespace(
-            generate_ws_headers=lambda: (
-                "wss://browser.example/session",
-                {"Authorization": "mock-token"},
+        try:
+            yield SimpleNamespace(
+                generate_ws_headers=lambda: (
+                    "wss://browser.example/session",
+                    {"Authorization": "mock-token"},
+                )
             )
-        )
+        finally:
+            session_closed.append(True)
 
-    def fake_async_playwright():
-        return FakePlaywrightContext(browser)
+    def fake_connect(websocket_url, **kwargs):
+        assert websocket_url == "wss://browser.example/session"
+        assert kwargs["additional_headers"] == {
+            "Authorization": "mock-token"
+        }
+        assert kwargs["open_timeout"] == 30
+        assert kwargs["proxy"] is None
+        return fake_ws
 
     def fake_url_validator(url):
         return url.startswith("https://public.example/")
 
     monkeypatch.setattr(main, "browser_session", fake_browser_session)
-    monkeypatch.setattr(main, "async_playwright", fake_async_playwright)
+    monkeypatch.setattr(websockets, "connect", fake_connect)
     monkeypatch.setattr(main, "_is_public_https_url", fake_url_validator)
 
-    original_route = FakeBrowserContext.route
-
-    async def capture_route(context, pattern, handler):
-        await original_route(context, pattern, handler)
-        routes.append(handler)
-
-    monkeypatch.setattr(FakeBrowserContext, "route", capture_route)
-
     result = asyncio.run(
-        main.browse_website._tool_func(url="https://public.example/")
+        main.browse_website._tool_func(
+            url="https://public.example/"
+        )
     )
 
     assert "Page title: Example Domain" in result
@@ -203,25 +239,37 @@ def test_browser_navigation_and_request_security(monkeypatch):
     assert session_calls[0][0] == main.REGION
     assert session_calls[0][1].startswith("support-")
 
-    assert len(routes) == 1
+    # Request interception must be enabled before navigation.
+    methods = [
+        command["method"]
+        for command in fake_ws.sent_commands
+    ]
+    assert methods.index("Fetch.enable") < methods.index("Page.navigate")
 
-    public_route = FakeRoute("https://public.example/script.js")
-    private_route = FakeRoute("http://127.0.0.1/private")
+    # Public HTTPS requests continue; unsafe requests fail closed.
+    continue_commands = [
+        command
+        for command in fake_ws.sent_commands
+        if command["method"] == "Fetch.continueRequest"
+    ]
+    fail_commands = [
+        command
+        for command in fake_ws.sent_commands
+        if command["method"] == "Fetch.failRequest"
+    ]
 
-    async def verify_request_guard():
-        await routes[0](public_route)
-        await routes[0](private_route)
+    assert any(
+        command["params"]["requestId"] == "public-request"
+        for command in continue_commands
+    )
+    assert any(
+        command["params"]["requestId"] == "private-request"
+        and command["params"]["errorReason"] == "BlockedByClient"
+        for command in fail_commands
+    )
 
-    asyncio.run(verify_request_guard())
-
-    assert public_route.continued is True
-    assert public_route.aborted is False
-
-    assert private_route.aborted is True
-    assert private_route.abort_reason == "blockedbyclient"
-    assert private_route.continued is False
-
-    assert browser.closed is True
+    assert fake_ws.closed is True
+    assert session_closed == [True]
 
 
 def test_unsafe_initial_url_never_opens_browser(monkeypatch):
@@ -238,7 +286,9 @@ def test_unsafe_initial_url_never_opens_browser(monkeypatch):
     )
 
     result = asyncio.run(
-        main.browse_website._tool_func(url="http://127.0.0.1/admin")
+        main.browse_website._tool_func(
+            url="http://127.0.0.1/admin"
+        )
     )
 
     assert "access denied" in result.lower()
